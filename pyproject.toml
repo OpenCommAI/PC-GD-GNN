@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pc-gd-gnn"
+version = "0.1.0"
+description = "Priority-conditioned gradient-driven graph neural network for dynamic ISAC"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.0"]
+
+[tool.setuptools]
+packages = ["pc_gd_gnn"]
+include-package-data = false
+
+[tool.ruff]
+line-length = 100

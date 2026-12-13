@@ -1,0 +1,10 @@
+# Network source and package metadata
+/*
+!/.gitignore
+!/README.md
+!/pyproject.toml
+!/pc_gd_gnn/
+/pc_gd_gnn/*
+!/pc_gd_gnn/__init__.py
+!/pc_gd_gnn/model.py
+!/pc_gd_gnn/_ops.py
