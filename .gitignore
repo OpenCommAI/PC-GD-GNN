@@ -8,8 +8,3 @@
 !/pc_gd_gnn/model.py
 !/pc_gd_gnn/_ops.py
 !/pc_gd_gnn/refinement.py
-!/pc_gd_gnn/checkpoint.py
-!/tests/
-/tests/*
-!/tests/test_model.py
-!/tests/test_refinement.py

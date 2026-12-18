@@ -11,14 +11,12 @@ channels and eight attention heads.
 
 The CC encoder takes four features. The SC encoder takes the real and imaginary
 parts of the normalized stream response and `log1p` of the aggregate echo-power
-ratio, as in Eq. (27). The default model has 153,680 trainable parameters.
+ratio, as in Eq. (27).
 
 ## Python interface
 
 Requires Python 3.10+ and PyTorch 2.0+. Install the package from this directory
 with `python -m pip install .`, or import it directly from the repository root.
-
-Create a model with freshly initialized weights.
 
 ```python
 from pc_gd_gnn import PCGDGNN
