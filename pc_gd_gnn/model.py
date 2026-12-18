@@ -1,5 +1,3 @@
-"""Priority-conditioned gradient-driven GNN for joint beamforming and sensing scheduling."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -19,12 +17,11 @@ from ._ops import (
     physical_sensing_ratio,
     project_power_boundary,
 )
+from .refinement import refine_beams
 
 
 @dataclass
 class PCGDGNNConfig:
-    """Architecture and numerical settings for the PC-GD-GNN backbone."""
-
     num_layers: int = 4
     hidden_channels: int = 8
     attention_heads: int = 8
@@ -39,8 +36,6 @@ class PCGDGNNConfig:
 
 
 class PriorityEncoder(nn.Module):
-    """Embed relative communication and sensing priorities and pool a graph context."""
-
     def __init__(self, cfg: PCGDGNNConfig) -> None:
         super().__init__()
         self.cfg = cfg
@@ -74,13 +69,11 @@ class PriorityEncoder(nn.Module):
 
 
 class EdgeFiLMAttention(nn.Module):
-    """Modulate physical edge features before predicting attention and complex values."""
-
-    def __init__(self, cfg: PCGDGNNConfig) -> None:
+    def __init__(self, cfg: PCGDGNNConfig, feature_dim: int) -> None:
         super().__init__()
         self.cfg = cfg
         width, heads = cfg.attention_hidden_dim, cfg.attention_heads
-        self.physics_encoder = _mlp(4, width, width)
+        self.physics_encoder = _mlp(feature_dim, width, width)
         self.film = nn.Linear(3 * cfg.preference_hidden_dim, 2 * width)
         self.score_head = nn.Linear(width, heads)
         self.value_head = nn.Linear(width, 2 * heads)
@@ -107,8 +100,6 @@ class EdgeFiLMAttention(nn.Module):
 
 
 class GradientFiLMLayer(nn.Module):
-    """Combine self, user-to-user and target-to-user messages in antenna space."""
-
     def __init__(self, cfg: PCGDGNNConfig) -> None:
         super().__init__()
         self.cfg = cfg
@@ -117,15 +108,15 @@ class GradientFiLMLayer(nn.Module):
         self.self_mixing = nn.Parameter(torch.eye(channels))
         self.cc_mixing = nn.Parameter(torch.randn(heads, channels) * 0.02)
         self.sc_mixing = nn.Parameter(torch.randn(heads, channels) * 0.02)
-        self.cc_attention = EdgeFiLMAttention(cfg)
-        self.sc_attention = EdgeFiLMAttention(cfg)
+        self.cc_attention = EdgeFiLMAttention(cfg, feature_dim=4)
+        self.sc_attention = EdgeFiLMAttention(cfg, feature_dim=3)
         with torch.no_grad():
             self.probe[0] = 1.0
 
-    def forward(self, latent, h, g, normalized_g, thresholds, noise, power, active, preference):
+    def forward(self, latent, h, normalized_g, noise, power, active, preference):
         cfg = self.cfg
         size, users, _, _ = latent.shape
-        targets = g.shape[1]
+        targets = normalized_g.shape[1]
         c_node, s_node, global_context = preference
         probe = torch.einsum("bknc,c->bkn", latent, self.probe.to(latent.dtype))
         query = (
@@ -133,7 +124,7 @@ class GradientFiLMLayer(nn.Module):
             if cfg.physical_probe_normalization
             else probe
         )
-        # Edge axes are [batch, receiving stream, source user or target].
+
         interaction = torch.einsum("bin,bkn->bki", h.conj(), query)
         coupling = interaction.abs().square()
         index = torch.arange(users, device=latent.device)
@@ -163,18 +154,16 @@ class GradientFiLMLayer(nn.Module):
         cc_message = torch.einsum(
             "bkih,bkih,bin->bknh", cc_attention.to(latent.dtype), cc_value.to(latent.dtype), h
         )
-        # Target features aggregate received power over all streams.
+
         target_interaction = torch.einsum("bmn,bkn->bkm", normalized_g.conj(), query)
         ratio = target_interaction.abs().square().sum(1)
         normalized_target = target_interaction / ratio.clamp_min(1.0).sqrt()[:, None, :]
-        g_norm = g.norm(dim=-1).clamp_min(cfg.eps)
-        difficulty = thresholds / (power[:, None] * g_norm.square()).clamp_min(cfg.eps)
+
         sc_features = torch.stack(
             (
                 normalized_target.real,
                 normalized_target.imag,
                 torch.log1p(ratio)[:, None, :].expand(size, users, targets),
-                torch.log1p(difficulty)[:, None, :].expand(size, users, targets),
             ),
             -1,
         )
@@ -201,8 +190,6 @@ class GradientFiLMLayer(nn.Module):
 
 
 class PCGDGNN(nn.Module):
-    """Map batched complex channels and task priorities to beams and a sensing schedule."""
-
     def __init__(self, cfg: PCGDGNNConfig | None = None) -> None:
         super().__init__()
         self.cfg = PCGDGNNConfig() if cfg is None else cfg
@@ -227,15 +214,11 @@ class PCGDGNN(nn.Module):
         sensing_queue_lengths: torch.Tensor | None = None,
         packet_rate_scale: torch.Tensor | float = 1.0,
         total_power: torch.Tensor | float | None = None,
+        refine: bool = False,
     ) -> dict[str, torch.Tensor]:
-        """Compute a beam per user and one binary decision per target.
-
-        Pass complex user and target channels of shape [B, M, N] and [B, K, N].
-        The real priority tensors have shape [B, M] and [B, K]. The network
-        schedules a target when its sensing reward is positive and its echo
-        power reaches the target's threshold.
-        """
         cfg = self.cfg
+        if refine and self.training:
+            raise ValueError("Beam refinement is inference-only. Call model.eval() first.")
         size = h_user.shape[0]
         power = batch_scalar(
             cfg.total_power if total_power is None else total_power,
@@ -253,19 +236,15 @@ class PCGDGNN(nn.Module):
         normalized_g = g_target / sensing_thresholds.clamp_min(cfg.eps).sqrt()[..., None]
         latent = h_user[..., None] * self.input_embedding[None, None, None, :].to(h_user.dtype)
         for layer in self.layers:
-            latent = layer(
-                latent,
-                h_user,
-                g_target,
-                normalized_g,
-                sensing_thresholds,
-                noise,
-                power,
-                active,
-                preference,
-            )
+            latent = layer(latent, h_user, normalized_g, noise, power, active, preference)
         raw = torch.einsum("bknc,c->bkn", latent, self.decoder.to(latent.dtype))
         beams = project_power_boundary(raw, power, cfg.eps)
+        if refine:
+            beams = refine_beams(
+                beams, h_user, normalized_g, communication_weights, sensing_rewards,
+                noise, power, queue_lengths=queue_lengths, packet_rate_scale=packet_rate_scale,
+                eps=cfg.eps,
+            )
         ratio = physical_sensing_ratio(beams, normalized_g)
         return {
             "beams": beams,

@@ -1,5 +1,3 @@
-"""Tensor operations for the complex-valued message and readout layers."""
-
 from __future__ import annotations
 
 import torch
