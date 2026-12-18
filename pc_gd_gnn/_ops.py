@@ -48,7 +48,10 @@ def normalize_joint_preferences(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     communication = communication_weights.clamp_min(0.0)
     sensing = sensing_rewards.clamp_min(0.0)
-    total = communication.sum(dim=-1, keepdim=True) + sensing.sum(dim=-1, keepdim=True)
+    total = (
+        communication.sum(dim=-1, keepdim=True)
+        + sensing.sum(dim=-1, keepdim=True)
+    )
     active = total > eps
     return (
         torch.where(

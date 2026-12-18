@@ -195,7 +195,9 @@ class PCGDGNN(nn.Module):
         self.cfg = PCGDGNNConfig() if cfg is None else cfg
         self.preference_encoder = PriorityEncoder(self.cfg)
         self.input_embedding = nn.Parameter(torch.zeros(self.cfg.hidden_channels))
-        self.layers = nn.ModuleList(GradientFiLMLayer(self.cfg) for _ in range(self.cfg.num_layers))
+        self.layers = nn.ModuleList(
+            GradientFiLMLayer(self.cfg) for _ in range(self.cfg.num_layers)
+        )
         self.decoder = nn.Parameter(torch.zeros(self.cfg.hidden_channels))
         with torch.no_grad():
             self.input_embedding[0] = 1.0

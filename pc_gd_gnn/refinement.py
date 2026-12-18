@@ -102,7 +102,9 @@ def refine_beams(
     scheduled = active & (physical_sensing_ratio(result, normalized_g) >= 1)
     score = utility(result, rows, scheduled)
     for _ in range(targets):
-        idx, target = (active[rows] & ~scheduled[rows] & reachable[rows]).nonzero(as_tuple=True)
+        idx, target = (
+            active[rows] & ~scheduled[rows] & reachable[rows]
+        ).nonzero(as_tuple=True)
         if idx.numel() == 0:
             break
         idx = rows[idx]
